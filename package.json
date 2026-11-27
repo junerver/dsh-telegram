@@ -21,11 +21,9 @@
     "./extensions/openclaw": {
       "types": "./dist/extensions/openclaw.d.ts",
       "default": "./dist/extensions/openclaw.js"
-    },
-    "./client": "./client.js"
+    }
   },
   "files": [
-    "client.js",
     "cordis.patch.yml",
     "dist",
     "README.md",
@@ -55,13 +53,6 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "immediately": true,
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-settings"
-      ]
     }
   },
   "engines": {
