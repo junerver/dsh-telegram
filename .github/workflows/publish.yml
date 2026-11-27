@@ -29,8 +29,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          package-manager-cache: false
-
       - name: 确认 npm 版本支持 trusted publishing
         run: |
           node -e "
