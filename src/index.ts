@@ -1716,9 +1716,9 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
   if (userCfg.showBar !== undefined) state.config.bar = { ...(state.config.bar ?? {}), enabled: userCfg.showBar };
   if (userCfg.liveFeed !== undefined) state.config.outbound.liveFeed = userCfg.liveFeed;
   // Register the settings form (schema = exported Config) so DSH's Settings page
-  // renders editable fields. auto:false keeps this plugin's own presentation.
+  // renders editable fields. auto:true asks DSH to auto-generate the form page.
   ctx.inject(["settings"], (child) => {
-    child.effect(() => (child as unknown as { settings: { configure(o: { auto: boolean }, f: unknown): unknown } }).settings.configure({ auto: false }, ctx.fiber) as never);
+    child.effect(() => (child as unknown as { settings: { configure(o: { auto: boolean }, f: unknown): unknown } }).settings.configure({ auto: true }, ctx.fiber) as never);
   });
   try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] configRoot=${state.configRoot} barEnabled=${JSON.stringify(state.config.bar)} liveFeed=${state.config.outbound.liveFeed} lang=${state.config.language} token=${settingsToken ? "form" : "fallback"} proxy=${settingsProxy ? "form" : "fallback"} allowed=${JSON.stringify(state.config.security.allowedChatIds)}\n`); } catch {}
   // Restore the persisted project synchronously: an async restore races the
