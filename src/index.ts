@@ -16,6 +16,8 @@ import { existsSync, appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, parse, resolve } from "node:path";
 import { isChatAllowed, mountToken, normalizeConfig, readConfig, writeConfig, overlayConfig, getConfigPath, patchFromPath, type ConfigSection, type TelegramConfig } from "./config.js";
+import { Config, readUserSettings } from "./plugin-settings.js";
+export { Config };
 import { translate } from "./i18n.js";
 import { Bridge } from "./harness/bridge.js";
 import { modeSummary } from "./harness/adapters/mode.js";
@@ -1626,11 +1628,15 @@ function constructMount(ctx: Context, botToken: string): void {
  * a hot reload uses and stops the transport, so a failed mount leaves
  * exactly zero pollers where a good one leaves exactly one. */
 async function mountTransport(ctx: Context): Promise<void> {
-  // Env token first (production); checkout-local `.telegram-token` as the
-  // documented fallback so a restart without shell env wiring still mounts.
-  const botToken = mountToken();
-  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] token=${botToken ? "len"+botToken.length : "UNDEFINED"} cwd=${process.cwd()} autoStart=${state.config.watch.autoStart}\n`); } catch {}
+  // Token precedence: Settings-page form value first, then env var, then the
+  // checkout-local `.telegram-token` fallback so a restart without shell env
+  // wiring still mounts.
+  const botToken = (settingsToken !== undefined && settingsToken !== "" ? settingsToken : undefined) ?? mountToken();
+  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] token=${botToken ? "len"+botToken.length : "UNDEFINED"} (settings=${settingsToken ? "yes" : "no"}) cwd=${process.cwd()} autoStart=${state.config.watch.autoStart}\n`); } catch {}
   if (botToken === undefined) return;
+  // Proxy from the Settings form takes precedence: transport reads TG_PROXY
+  // first, then HTTPS_PROXY / the dsh-telegram-proxy.txt file.
+  if (settingsProxy !== undefined && settingsProxy !== "") process.env.TG_PROXY = settingsProxy;
   try {
     constructMount(ctx, botToken);
     try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] constructMount OK\n`); } catch {}
@@ -1668,8 +1674,13 @@ async function mountTransport(ctx: Context): Promise<void> {
   }
 }
 
+/** Settings-form overrides applied at mount: token/proxy from the Settings page
+ * win over env vars / files. Cleared on each apply and re-read from loaderConfig. */
+let settingsToken: string | undefined;
+let settingsProxy: string | undefined;
+
 export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void> {
-  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] START loaderConfig=${JSON.stringify(loaderConfig)?.slice(0,200)}\n`); } catch (e) {}
+  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] START loaderConfig=${JSON.stringify(loaderConfig)?.slice(0,220)}\n`); } catch {}
   // Captured BEFORE teardownMount() clears state.transport: the re-apply
   // dispatch below must await THIS transport's stop before rebuilding.
   const previousTransport = state.transport;
@@ -1690,7 +1701,26 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
   state.workspaceRoot = findWorkspaceRoot(process.cwd()) ?? process.cwd();
   state.configRoot = state.workspaceRoot;
   state.config = overlayConfig(readConfig(state.configRoot), loaderConfig).config;
-  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] configRoot=${state.configRoot} barEnabled=${JSON.stringify(state.config.bar)} liveFeed=${state.config.outbound.liveFeed} lang=${state.config.language}\n`); } catch {}
+  // --- Settings-page form fields (token / userId / proxy / language / showBar / liveFeed) ---
+  // These arrive in the plugin config (loaderConfig) from the DSH Settings form.
+  // Apply them over env/file defaults so a form-filled token or proxy wins, without
+  // removing the legacy env/.telegram-token/config-file fallbacks for headless use.
+  const userCfg = readUserSettings(loaderConfig);
+  settingsToken = userCfg.token;
+  settingsProxy = userCfg.proxy;
+  if (userCfg.userIds !== undefined && userCfg.userIds.length > 0) {
+    const merged = new Set<number>([...(state.config.security.allowedChatIds ?? []), ...userCfg.userIds]);
+    state.config.security.allowedChatIds = [...merged];
+  }
+  if (userCfg.language !== undefined) state.config.language = userCfg.language;
+  if (userCfg.showBar !== undefined) state.config.bar = { ...(state.config.bar ?? {}), enabled: userCfg.showBar };
+  if (userCfg.liveFeed !== undefined) state.config.outbound.liveFeed = userCfg.liveFeed;
+  // Register the settings form (schema = exported Config) so DSH's Settings page
+  // renders editable fields. auto:false keeps this plugin's own presentation.
+  ctx.inject(["settings"], (child) => {
+    child.effect(() => (child as unknown as { settings: { configure(o: { auto: boolean }, f: unknown): unknown } }).settings.configure({ auto: false }, ctx.fiber) as never);
+  });
+  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] configRoot=${state.configRoot} barEnabled=${JSON.stringify(state.config.bar)} liveFeed=${state.config.outbound.liveFeed} lang=${state.config.language} token=${settingsToken ? "form" : "fallback"} proxy=${settingsProxy ? "form" : "fallback"} allowed=${JSON.stringify(state.config.security.allowedChatIds)}\n`); } catch {}
   // Restore the persisted project synchronously: an async restore races the
   // first session creation and silently moves the workspace back to the
   // boot directory ("workspace drifted without any project/session change").
