@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build output (compiled by CI/release from src/)
+dist/
+
+# Packed tarballs
+*.tgz
+
+# Local npm cache
+.npm-cache/
+
+# Local bot token fallback (mountToken); never commit
+/.telegram-token
+
+# Local plugin config / workspace metadata
+.pi/
+.jspace/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local scratch
+*.local
+tmp/

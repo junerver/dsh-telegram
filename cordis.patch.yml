@@ -1,0 +1,11 @@
+# DSH bundle patch — @junerver/dsh-telegram (zh/en bilingual fork)
+#
+# Mounts the Telegram channel plugin. The plugin module itself exports its
+# cordis plugin shape (name/inject/apply), so this patch only needs to insert
+# one loader row whose `name` is the package name.
+#
+# COEXISTENCE: only one process may long-poll a given bot token. Do not mount
+# another Telegram poller on the same token in the same profile.
+- insert:
+    - id: telegram
+      name: '@junerver/dsh-telegram'
