@@ -12,11 +12,11 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { CommandInvocation, CommandResult } from "@deepseek-ai/dsh-commands";
-import { existsSync, appendFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, parse, resolve } from "node:path";
 import { isChatAllowed, mountToken, normalizeConfig, readConfig, writeConfig, overlayConfig, getConfigPath, patchFromPath, type ConfigSection, type TelegramConfig } from "./config.js";
-import { Config, readUserSettings } from "./plugin-settings.js";
+import { Config, readUserSettings, SETTINGS_NAMESPACE } from "./plugin-settings.js";
 export { Config };
 import { translate } from "./i18n.js";
 import { Bridge } from "./harness/bridge.js";
@@ -78,7 +78,7 @@ import { createQueueCards } from "./cards/queue.js";
 import { createMiscCards, STATUS_SUBAGENTS_TIMEOUT_MS } from "./cards/misc.js";
 
 export const name = "dsh-telegram";
-export const version = "0.4.0";
+export const version = "0.4.2";
 export const inject = ["tools", "commands", "agents", "workspaceRegistry"];
 
 interface State {
@@ -1632,16 +1632,13 @@ async function mountTransport(ctx: Context): Promise<void> {
   // checkout-local `.telegram-token` fallback so a restart without shell env
   // wiring still mounts.
   const botToken = (settingsToken !== undefined && settingsToken !== "" ? settingsToken : undefined) ?? mountToken();
-  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] token=${botToken ? "len"+botToken.length : "UNDEFINED"} (settings=${settingsToken ? "yes" : "no"}) cwd=${process.cwd()} autoStart=${state.config.watch.autoStart}\n`); } catch {}
   if (botToken === undefined) return;
   // Proxy from the Settings form takes precedence: transport reads TG_PROXY
   // first, then HTTPS_PROXY / the dsh-telegram-proxy.txt file.
   if (settingsProxy !== undefined && settingsProxy !== "") process.env.TG_PROXY = settingsProxy;
   try {
     constructMount(ctx, botToken);
-    try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] constructMount OK\n`); } catch {}
   } catch (err) {
-    try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] constructMount THREW: ${err instanceof Error ? err.message : String(err)}\n`); } catch {}
     const failed = state.transport;
     try {
       teardownMount();
@@ -1654,7 +1651,6 @@ async function mountTransport(ctx: Context): Promise<void> {
   // Validation/init all succeeded above — polling starts strictly last.
   if (state.config.watch.autoStart && !state.watching) {
     void startWatching().catch((err) => log("auto start failed", err));
-    try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [mountTransport] startWatching invoked\n`); } catch {}
   }
   // bar.enabled:false -> proactively clear any lingering reply keyboard left
   // over from before this setting on every allowed chat (in case the last
@@ -1679,8 +1675,85 @@ async function mountTransport(ctx: Context): Promise<void> {
 let settingsToken: string | undefined;
 let settingsProxy: string | undefined;
 
+/**
+ * Apply the plugin-page form's UserSettings to the live runtime config. Used
+ * both at mount and by the `settings/document-updated` listener so a volatile
+ * form save (which does NOT remount) still takes effect. Returns which
+ * runtime aspects changed so the caller can restart polling / refresh panels.
+ */
+function applyUserSettings(userCfg: ReturnType<typeof readUserSettings>): { tokenChanged: boolean; watchChanged: boolean } {
+  const tokenChanged = userCfg.token !== undefined && userCfg.token !== settingsToken;
+  if (userCfg.token !== undefined) settingsToken = userCfg.token;
+  if (userCfg.proxy !== undefined) settingsProxy = userCfg.proxy;
+  if (userCfg.userIds !== undefined && userCfg.userIds.length > 0) {
+    const merged = new Set<number>([...(state.config.security.allowedChatIds ?? []), ...userCfg.userIds]);
+    state.config.security.allowedChatIds = [...merged];
+  }
+  if (userCfg.language !== undefined) state.config.language = userCfg.language;
+  let watchChanged = false;
+  if (userCfg.autoStart !== undefined && userCfg.autoStart !== state.config.watch.autoStart) {
+    state.config.watch.autoStart = userCfg.autoStart;
+    watchChanged = true;
+  }
+  if (userCfg.showBar !== undefined) state.config.bar = { ...(state.config.bar ?? {}), enabled: userCfg.showBar };
+  if (userCfg.liveFeed !== undefined) state.config.outbound.liveFeed = userCfg.liveFeed;
+  return { tokenChanged, watchChanged };
+}
+
+/**
+ * Apply a raw plugin-page config object (volatile refs or plain values) to the
+ * live runtime and, when a token or autoStart change needs it, restart/stop the
+ * poller. Safe to call from both mount and live-update paths. Debounced token
+ * remount isn't needed: settings writes are serialized by the Host editor.
+ */
+function applyPluginFieldsLive(raw: unknown): void {
+  const userCfg = readUserSettings(raw);
+  if (Object.keys(userCfg).length === 0) return;
+  const { tokenChanged, watchChanged } = applyUserSettings(userCfg);
+  // A new token needs a fresh transport; stop the old one and mount again.
+  if (tokenChanged && state.context !== null) {
+    const ctx: Context = state.context;
+    const previousTransport = state.transport;
+    const previousStop = previousTransport === undefined ? Promise.resolve() : stopTransportOnce(previousTransport);
+    if (previousTransport !== undefined) teardownMount();
+    state.context = ctx;
+    void previousStop.then(() => mountTransport(ctx)).catch((err) => log("token remount failed", err));
+    return;
+  }
+  if (watchChanged) {
+    if (state.config.watch.autoStart && !state.watching) {
+      void startWatching().catch((err) => log("auto start failed", err));
+    } else if (!state.config.watch.autoStart && state.watching) {
+      void stopWatching().catch((err) => log("auto stop failed", err));
+    }
+  }
+  refreshAllPanels();
+}
+
+/**
+ * Best-effort read of the live entry config for a settings namespace, used by
+ * the `settings/document-updated` listener. Prefers the running fiber's
+ * effective config; falls back to the config editor's raw override. Returns
+ * undefined when neither is reachable (the update path then still applies on
+ * the next mount).
+ */
+function readLiveEntryConfig(ctx: Context, ns: string): unknown {
+  try {
+    const editor = ctx.get("configEditor") as
+      | { entries?(): { options?: { id?: string }; fiber?: { effectiveConfig?: unknown; runtime?: { Config?: unknown } } }[] }
+      | undefined;
+    const row = editor?.entries?.().find((entry) => entry.options?.id === ns);
+    const effective = row?.fiber?.effectiveConfig;
+    if (effective !== undefined) return effective;
+    const running = row?.fiber?.runtime?.Config;
+    if (running !== undefined) return running;
+  } catch {
+    /* fall through */
+  }
+  return undefined;
+}
+
 export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void> {
-  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] START loaderConfig=${JSON.stringify(loaderConfig)?.slice(0,220)}\n`); } catch {}
   // Captured BEFORE teardownMount() clears state.transport: the re-apply
   // dispatch below must await THIS transport's stop before rebuilding.
   const previousTransport = state.transport;
@@ -1701,26 +1774,16 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
   state.workspaceRoot = findWorkspaceRoot(process.cwd()) ?? process.cwd();
   state.configRoot = state.workspaceRoot;
   state.config = overlayConfig(readConfig(state.configRoot), loaderConfig).config;
-  // --- Settings-page form fields (token / userId / proxy / language / showBar / liveFeed) ---
-  // These arrive in the plugin config (loaderConfig) from the DSH Settings form.
-  // Apply them over env/file defaults so a form-filled token or proxy wins, without
-  // removing the legacy env/.telegram-token/config-file fallbacks for headless use.
+  // --- Plugin-page form fields (token / userId / proxy / language / autoStart / showBar / liveFeed) ---
+  // This module exports a volatile `Config`, so the Host `settings` service
+  // exposes the `telegram` namespace and the Plugins page renders the client
+  // form (client.js). Volatile edits apply in place WITHOUT remounting; the
+  // `settings/document-updated` listener below re-applies them live. We also
+  // read the values here for the initial mount. Apply them over env/file
+  // defaults so a form value wins without removing the legacy
+  // env/.telegram-token/config-file fallbacks for headless use.
   const userCfg = readUserSettings(loaderConfig);
-  settingsToken = userCfg.token;
-  settingsProxy = userCfg.proxy;
-  if (userCfg.userIds !== undefined && userCfg.userIds.length > 0) {
-    const merged = new Set<number>([...(state.config.security.allowedChatIds ?? []), ...userCfg.userIds]);
-    state.config.security.allowedChatIds = [...merged];
-  }
-  if (userCfg.language !== undefined) state.config.language = userCfg.language;
-  if (userCfg.showBar !== undefined) state.config.bar = { ...(state.config.bar ?? {}), enabled: userCfg.showBar };
-  if (userCfg.liveFeed !== undefined) state.config.outbound.liveFeed = userCfg.liveFeed;
-  // Register the settings form (schema = exported Config) so DSH's Settings page
-  // renders editable fields. auto:true asks DSH to auto-generate the form page.
-  ctx.inject(["settings"], (child) => {
-    child.effect(() => (child as unknown as { settings: { configure(o: { auto: boolean }, f: unknown): unknown } }).settings.configure({ auto: true }, ctx.fiber) as never);
-  });
-  try { appendFileSync("C:/Users/Administrator/dsh-telegram-debug.log", `${new Date().toISOString()} [apply] configRoot=${state.configRoot} barEnabled=${JSON.stringify(state.config.bar)} liveFeed=${state.config.outbound.liveFeed} lang=${state.config.language} token=${settingsToken ? "form" : "fallback"} proxy=${settingsProxy ? "form" : "fallback"} allowed=${JSON.stringify(state.config.security.allowedChatIds)}\n`); } catch {}
+  applyUserSettings(userCfg);
   // Restore the persisted project synchronously: an async restore races the
   // first session creation and silently moves the workspace back to the
   // boot directory ("workspace drifted without any project/session change").
@@ -1833,6 +1896,8 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
 
   refreshEventDisposers.push(ctx.on("internal/update", (incoming, _noSave, next) => {
     try {
+      // Plugin-page (volatile Config) fields may ride along on the same update.
+      applyPluginFieldsLive(incoming);
       const { config, changed } = overlayConfig(state.config, incoming);
       if (changed.length === 0) return next();
       state.config = config;
@@ -1844,6 +1909,26 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
       return next();
     }
   }));
+
+  // The Host settings service emits this after a volatile form write persists.
+  // Volatile fields update in place (no remount), so re-apply them live here —
+  // re-reading from the entry's live config when the editor exposes it.
+  try {
+    const onSettings = (ctx as unknown as {
+      on(event: string, listener: (ns: string, revision: number) => void): () => void;
+    }).on;
+    refreshEventDisposers.push(onSettings.call(ctx, "settings/document-updated", (ns: string) => {
+      if (ns !== SETTINGS_NAMESPACE) return;
+      try {
+        const live = readLiveEntryConfig(ctx, ns);
+        if (live !== undefined) applyPluginFieldsLive(live);
+      } catch (err) {
+        log("settings live apply failed", err);
+      }
+    }));
+  } catch {
+    /* older Host without the settings service: mount-time values still apply */
+  }
 
   // Re-apply (hot reload / config restart) must fully stop the previous
   // polling loop BEFORE constructing its replacement: two live getUpdates

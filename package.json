@@ -1,6 +1,6 @@
 {
   "name": "@junerver/dsh-telegram",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "DeepSeek Harness Telegram plugin (zh/en bilingual fork of xqicxx/dsh-telegram)",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,10 +21,12 @@
     "./extensions/openclaw": {
       "types": "./dist/extensions/openclaw.d.ts",
       "default": "./dist/extensions/openclaw.js"
-    }
+    },
+    "./client": "./client.js"
   },
   "files": [
     "cordis.patch.yml",
+    "client.js",
     "dist",
     "README.md",
     "README.zh.md",
@@ -53,6 +55,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "engines": {

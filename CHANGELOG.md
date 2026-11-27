@@ -5,6 +5,26 @@ Versioning follows the npm package version in `package.json`.
 
 ## Unreleased
 
+### 0.4.2 — Plugin-page configuration form (2026-11-27)
+
+- **Config form rendered directly on the Plugins page**: the plugin now ships a client half
+  (`client.js`, declared via `dsh.client` + `./client` export) that registers into the keyed
+  slot **`plugins.bundle.config`** under the package name `@junerver/dsh-telegram`. This is
+  the same slot dsh-context and ds-harness-remote use, so the form appears **on the plugin
+  detail page itself** (not the per-row sub-page). It reads the host-backed form through the
+  client `configForms` service (`get('telegram')` + `whileServed(['telegram'])`) and saves
+  with one atomic mutation.
+- **Host `Config` fields are `.volatile()`**: the Host `settings` service only projects
+  volatile fields into a form, and their namespace is the entry id (`telegram`). Fields:
+  `token` (secret) / `userId` / `proxy` / `language` / `autoStart` / `showBar` / `liveFeed`.
+  `readUserSettings` now unwraps volatile `.get()` references and `!!js` markers.
+- **Live apply without remount**: a `settings/document-updated` listener (plus the existing
+  `internal/update` path) re-applies saved values at runtime — language / bar / live-feed /
+  allowlist update live, and a token or `watch.autoStart` change restarts the poller as needed.
+- Removed the dead `ctx.inject(["settings"])` registration that crashed `apply` when the mock
+  context lacked `inject`, and stripped hardcoded `C:/Users/...` debug logging.
+- Docs: README (en/zh) now leads with "configure on the Plugins page".
+
 ### Round 34 continuation (2026-08-24, current working tree)
 
 - **AT-1 attachment safety**: `sendWorkspaceAttachments` now rejects symlink escapes via canonical realpath checks; photos larger than 10MB fall back to `sendDocument`; failed voice transcription saves the voice file and hands the agent a path prompt instead of dropping it.

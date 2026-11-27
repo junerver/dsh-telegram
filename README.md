@@ -87,7 +87,15 @@ dsh plugin --profile <name> add link:/path/to/dsh-telegram
 dsh plugin --profile <name> add dsh-telegram
 ```
 
-### 3. Provide the token
+### 3. Configure on the Plugins page (recommended)
+
+Open **Plugins → `@junerver/dsh-telegram`** in the DSH web/desktop UI. The plugin's own
+configuration form is rendered **directly on the plugin detail page** (the same place
+dsh-context / ds-harness-remote put theirs): Bot Token, allowed User ID(s), proxy, UI
+language, and the auto-start / reply-bar / live-feed switches. Saved values persist to the
+profile patch and apply live. Leave any field blank to fall back to the methods below.
+
+### 3b. Provide the token via env / file (headless fallback)
 
 Resolution order at mount time — first hit wins, values are never logged or persisted by the plugin:
 

@@ -86,7 +86,11 @@ dsh plugin --profile <name> add link:/path/to/dsh-telegram
 dsh plugin --profile <name> add dsh-telegram
 ```
 
-### 3. 提供 token
+### 3. 在插件页直接配置（推荐）
+
+在 DSH 网页版/桌面版打开 **插件 → `@junerver/dsh-telegram`**。插件自带的配置表单会**直接显示在插件详情页本身**（与 dsh-context / ds-harness-remote 相同的位置）：Bot Token、允许的 User ID、代理、界面语言，以及自动轮询 / 底部按钮键盘 / 实时流式三个开关。保存后写入 profile patch 并实时生效；任意字段留空则回退到下方的方式。
+
+### 3b. 用环境变量 / 文件提供 token（无界面兜底）
 
 挂载时的解析顺序——先到先得，插件本身绝不落盘、绝不打印 token：
 
