@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Telegram",
+    "description": "Run DeepSeek Harness from Telegram: per-chat sessions with fail-closed routing, persistent button bar, provider/model cards, live streaming thinking and tool calls, media (voice/photos/documents) and inline approvals — configured right on this page.",
+    "detail": "README.md"
+  }
+}

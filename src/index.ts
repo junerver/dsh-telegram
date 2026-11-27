@@ -78,7 +78,7 @@ import { createQueueCards } from "./cards/queue.js";
 import { createMiscCards, STATUS_SUBAGENTS_TIMEOUT_MS } from "./cards/misc.js";
 
 export const name = "dsh-telegram";
-export const version = "0.4.2";
+export const version = "0.4.3";
 export const inject = ["tools", "commands", "agents", "workspaceRegistry"];
 
 interface State {

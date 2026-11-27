@@ -5,6 +5,15 @@ Versioning follows the npm package version in `package.json`.
 
 ## Unreleased
 
+### 0.4.3 — Plugin branding: icon + display name/description (2026-11-27)
+
+- Add `icon.svg` (Telegram-style paper plane on a rounded blue gradient card) and export
+  it via `package.json` `icon` + `"./icon"` so the Plugins list shows a real icon instead of
+  the generic placeholder.
+- Add `locale/en.json` + `locale/zh.json` (`meta.title` = "Telegram", plus a description and
+  `meta.detail`) and export `"./locale/*.json"`, so the plugin row shows a readable name and
+  summary. Included in `files`.
+
 ### 0.4.2 — Plugin-page configuration form (2026-11-27)
 
 - **Config form rendered directly on the Plugins page**: the plugin now ships a client half
