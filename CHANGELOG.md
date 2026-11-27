@@ -5,6 +5,18 @@ Versioning follows the npm package version in `package.json`.
 
 ## Unreleased
 
+### 0.4.4 — Fix: form bool defaults were disabling long-polling (2026-11-27)
+
+- **Bug**: the plugin-page form's boolean fields had schema `.default(false)`. The
+  Host `settings` service resolves schema defaults into the plugin Config it hands to
+  `apply`, so `readUserSettings` saw `autoStart:false` even when the user never touched
+  the form. `applyUserSettings` then overwrote the profile patch's `watch.autoStart:true`
+  back to `false` → the bot constructed its transport but never started `getUpdates`
+  ("待机"), so inbound Telegram messages were never received.
+- **Fix**: drop `.default(false)` on `autoStart` / `showBar` / `liveFeed`. When unset they
+  now resolve to `undefined`, which `readUserSettings` omits, so the profile patch /
+  `.pi/telegram.json` value is respected until the user actually toggles the switch.
+
 ### 0.4.3 — Plugin branding: icon + display name/description (2026-11-27)
 
 - Add `icon.svg` (Telegram-style paper plane on a rounded blue gradient card) and export

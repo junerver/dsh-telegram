@@ -66,20 +66,17 @@ export const Config = z.object({
   autoStart: v(
     z
       .boolean()
-      .default(false)
-      .description("挂载后是否自动开始长轮询（等价于 watch.autoStart）。"),
+      .description("挂载后是否自动开始长轮询（等价于 watch.autoStart）。不设置则沿用 profile patch / .pi/telegram.json 的值。"),
   ),
   showBar: v(
     z
       .boolean()
-      .default(false)
-      .description("是否显示底部常驻按钮键盘（等价于 bar.enabled）。关闭可让聊天界面更干净，功能仍可通过 /menu 访问。"),
+      .description("是否显示底部常驻按钮键盘（等价于 bar.enabled）。不设置则沿用已有配置。"),
   ),
   liveFeed: v(
     z
       .boolean()
-      .default(false)
-      .description("是否实时流式显示思考过程与工具调用（等价于 outbound.liveFeed）。关闭则只显示最终回复，界面更简洁。"),
+      .description("是否实时流式显示思考过程与工具调用（等价于 outbound.liveFeed）。不设置则沿用已有配置。"),
   ),
 });
 
