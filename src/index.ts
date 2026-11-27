@@ -16,7 +16,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, parse, resolve } from "node:path";
 import { isChatAllowed, mountToken, normalizeConfig, readConfig, writeConfig, overlayConfig, getConfigPath, patchFromPath, type ConfigSection, type TelegramConfig } from "./config.js";
-import { Config, readUserSettings, SETTINGS_NAMESPACE } from "./plugin-settings.js";
+import { Config, readUserSettings, SETTINGS_NAMESPACE, plainConfigValues } from "./plugin-settings.js";
 export { Config };
 import { translate } from "./i18n.js";
 import { Bridge } from "./harness/bridge.js";
@@ -78,7 +78,7 @@ import { createQueueCards } from "./cards/queue.js";
 import { createMiscCards, STATUS_SUBAGENTS_TIMEOUT_MS } from "./cards/misc.js";
 
 export const name = "dsh-telegram";
-export const version = "0.4.4";
+export const version = "0.4.5";
 export const inject = ["tools", "commands", "agents", "workspaceRegistry"];
 
 interface State {
@@ -1773,7 +1773,13 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
 
   state.workspaceRoot = findWorkspaceRoot(process.cwd()) ?? process.cwd();
   state.configRoot = state.workspaceRoot;
-  state.config = overlayConfig(readConfig(state.configRoot), loaderConfig).config;
+  // The loader hands us the resolved plugin Config, whose form fields are
+  // VOLATILE references (and may carry `!!js` markers). The runtime config
+  // normalizer validates plain scalars (e.g. `language` must be a string), so
+  // unwrap the references first — otherwise activation dies with
+  // "config.language: must be a string".
+  const plainLoaderConfig = plainConfigValues(loaderConfig);
+  state.config = overlayConfig(readConfig(state.configRoot), plainLoaderConfig).config;
   // --- Plugin-page form fields (token / userId / proxy / language / autoStart / showBar / liveFeed) ---
   // This module exports a volatile `Config`, so the Host `settings` service
   // exposes the `telegram` namespace and the Plugins page renders the client
@@ -1898,7 +1904,8 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
     try {
       // Plugin-page (volatile Config) fields may ride along on the same update.
       applyPluginFieldsLive(incoming);
-      const { config, changed } = overlayConfig(state.config, incoming);
+      // Unwrap volatile refs before validating plain runtime scalars.
+      const { config, changed } = overlayConfig(state.config, plainConfigValues(incoming));
       if (changed.length === 0) return next();
       state.config = config;
       applyConfigLive(changed);

@@ -5,6 +5,18 @@ Versioning follows the npm package version in `package.json`.
 
 ## Unreleased
 
+### 0.4.5 — Fix: activation crashed on the volatile loader Config (2026-11-27)
+
+- **Bug (0.4.4 activation failure)**: `apply` fed the raw loader config straight into the
+  runtime config normalizer. Because the plugin's `Config` fields are `.volatile()`, the
+  Host resolves them to **reference objects**, so `language` failed its plain-scalar check and
+  the plugin refused to activate:
+  `telegram (@junerver/dsh-telegram): ConfigError: config.language: must be a string`.
+- **Fix**: new `plainConfigValues()` unwraps volatile `.get()` references (and drops `!!js`
+  markers) before `overlayConfig`, on both the mount path and the `internal/update` path.
+- Regression test: `test/volatile-loader-config.test.mjs` reproduces the exact ref-shaped
+  loader config and asserts `apply` succeeds and the unwrapped `language` reaches the runtime.
+
 ### 0.4.4 — Fix: form bool defaults were disabling long-polling (2026-11-27)
 
 - **Bug**: the plugin-page form's boolean fields had schema `.default(false)`. The

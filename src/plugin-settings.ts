@@ -110,8 +110,29 @@ function deref(value: unknown): unknown {
   return value;
 }
 
-/** Parse a comma/space separated id list into numbers. */
-function parseIds(value: string | undefined): number[] | undefined {
+/**
+ * Project a loader-provided config into plain JSON values: recursively unwrap
+ * volatile `.get()` references and drop `!!js` expression markers (which have no
+ * usable value until evaluated). The result is safe to hand to the runtime
+ * config normalizer, which validates `language` etc. as plain scalars — a raw
+ * volatile ref object would otherwise fail `must be a string`.
+ */
+export function plainConfigValues(raw: unknown): unknown {
+  const value = deref(raw);
+  if (Array.isArray(value)) return value.map((item) => plainConfigValues(item));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const next = deref(child);
+      if (next === undefined) continue; // dropped expr marker or unreadable ref
+      out[key] = plainConfigValues(next);
+    }
+    return out;
+  }
+  return value;
+}
+
+/** Parse a comma/space separated id list into numbers. */function parseIds(value: string | undefined): number[] | undefined {
   if (typeof value !== "string" || value.trim() === "") return undefined;
   const ids = value
     .split(/[,，\s]+/)
