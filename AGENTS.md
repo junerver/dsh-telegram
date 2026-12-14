@@ -42,6 +42,25 @@ Read this before changing code or releasing. Keep it short and factual.
 - **不要**在 setup-node 里设 `registry-url`：它会写 `_authToken=${NODE_AUTH_TOKEN}` 占位符，让 npm 以为「已有凭据」从而跳过 OIDC 交换 → 404/401。
 - trusted publishing 需要 `npm >= 11.5.1`（Node 24 自带 11.x，无需升级）。
 
+---
+
+## DSH 版本兼容（升级 DSH 后插件报「不兼容」时）
+
+DSH 按运行版本校验插件；不匹配就跳过 bundle 或禁用某一行，报
+`incompatible-version`（带 `runtimeVersion` 与未满足的 `requirements`）。
+
+- **先读运行版本**：`cordis_inspect` → `{ platform:'host', provider:'Runtime', method:'getVersion' }`。
+- **声明**：`package.json` 写 `engines.dsh`（存在时**只由它决定**，忽略 `peerDependencies` 的
+  `@deepseek-ai/dsh-*` 范围）。范围用运行版本作下界、带 prerelease 后缀精确复制：运行
+  `0.3.0-rc.1` → `"engines": { "dsh": "^0.3.0-rc.1" }`（接受 `0.3.0-rc.1`/`0.3.0`/`0.3.x`，不接受 `0.2.x`）。
+- **不要谎报兼容**：跨大版本先读 `docs/upgrade-guide/README.md`（安装目录 asar 内，用 file-read 工具），
+  再把 devDependencies 升到目标版本并 `npm run build` —— **让 tsc 暴露全部断裂面**，逐个修。
+- 常见断裂（0.2→0.3 实例）：`ModelSelectionRef` 移除（改用 `agent.model.select()`）；
+  `internal/update` 监听改 `(resolvedConfig, next)`；`agent/created` 监听需返回 `undefined`；
+  `@deepseek-ai/dsh-tools/presentation` 子路径改为从包根导入 `ToolCallView/ToolResultView`。
+- 客户端契约仍是 `window.__ModuleLoader__.load({ id: <包名>, factory(require){…} })`；
+  `dsh.client.platform`/`inject`/`immediately` 仍有效（0.3 新增可选 `isolation`/script-realm，属增量）。
+
 本地软链接安装（`link:`）的插件想换成 npm 正式版：
 ```sh
 dsh plugin --profile <p> remove <pkg-or-link>   # 先移除软链
