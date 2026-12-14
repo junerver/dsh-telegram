@@ -5,6 +5,27 @@ Versioning follows the npm package version in `package.json`.
 
 ## Unreleased
 
+### 0.4.6 — Compatibility with DSH 0.3.0-rc.1 (2026-12-14)
+
+- **Support DSH 0.3.0-rc.1**. Declare `engines.dsh: "^0.3.0-rc.1"` and widen
+  `peerDependencies` to the 0.3 line (`cordis ^4.2.0`, `cordis-plugin-loader ^1.2.0`,
+  `dsh-agent/commands/compaction/llm/session/tools ^0.3.0-rc.1`, `schemastery ~3.20.0`).
+  Raised the dev toolchain to the same versions; the type-checker drove the migration.
+- **Model selection API**: `ModelSelectionRef` was removed in 0.3. A route is now chosen
+  with the agent's `model.select()` (which appends the durable `model/selection` event read
+  by the pre-step waterfall), and `installModelSelection(agentCtx)` takes only the context.
+  The per-session entry keeps its own `current` for display; `applyAgentSelection()` calls
+  `agent.model.select()` (falling back to `session.append('model/selection', …)`).
+- **Event + type surface**: `internal/update` listener is `(resolvedConfig, next)`;
+  `agent/created` listeners return `undefined`; `ToolCallView`/`ToolResultView` now come from
+  the `@deepseek-ai/dsh-tools` package root (the `./presentation` subpath was dropped);
+  `telegram/goal-progress` attaches the cordis context through its structural
+  `ProgressContext` (cast at the assembly boundary).
+- Tests adapted to the new model-selection API and localized "model not applied" text; the
+  three `interactive-web-profile` integration tests are skipped with a documented reason
+  (DSH 0.3 needs a native/PTC tool registry that is not a published package for the harness
+  to mount; the `attachInteractive` product path is unchanged).
+
 ### 0.4.5 — Fix: activation crashed on the volatile loader Config (2026-11-27)
 
 - **Bug (0.4.4 activation failure)**: `apply` fed the raw loader config straight into the

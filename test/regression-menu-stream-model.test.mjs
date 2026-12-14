@@ -202,12 +202,12 @@ test('bug 1: two consecutive mid-session model switches both stick', async () =>
   const agentId = created.agentId;
   svc.bindAgent(7, agentId);
 
-  // Creation-time install: BOTH selection waterfalls are registered by the
-  // setup hook alone, before any switch — this is what keeps the Telegram
-  // listener outermost against later web-side refs.
+  // Creation-time install: the selection listener is registered by the setup
+  // hook alone, before any switch — this is what keeps the Telegram selection
+  // authoritative against later web-side installs. (DSH 0.3: one `agent/pre-step`
+  // listener; the route itself is chosen via the agent's model.select().)
   const agent = ctx.agents.get(agentId);
-  assert.ok(agent.ctx.registered.includes('system-prompt/assemble'), 'assemble listener installed at creation');
-  assert.ok(agent.ctx.registered.includes('agent/request'), 'request listener installed at creation');
+  assert.ok(agent.ctx.registered.includes('agent/pre-step'), 'pre-step listener installed at creation');
 
   // Switch #1 …
   const tok1 = svc.token({ action: 'model-select', provider: 'p1', model: 'p1-m-b' }, 7);

@@ -47,7 +47,7 @@
  * 否则冻结首行要等无关事件才上屏）。
  */
 import type { Context } from "@deepseek-ai/cordis";
-import type { ToolCallView, ToolResultView } from "@deepseek-ai/dsh-tools/presentation";
+import type { ToolCallView, ToolResultView } from "@deepseek-ai/dsh-tools";
 import { escapeHtml, splitText, truncate } from "../telegram/html.js";
 import { markdownTablePreBlock, markdownToHtml } from "../telegram/markdown.js";
 import { type StatusStats } from "../harness/adapters/status.js";

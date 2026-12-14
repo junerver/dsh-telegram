@@ -121,7 +121,9 @@ test('model-select over a reused live session fails cleanly without persisting (
   await handlers.onCallback(7, tok);
 
   assert.equal(creates, 0, 'no session may be created behind the reused binding');
-  const reply = sends.find((entry) => entry.text.includes('was not applied'));
+  // The "not applied" notice is localized (zh by default in this harness), so
+  // match either language's wording rather than a single translation.
+  const reply = sends.find((entry) => entry.text.includes('was not applied') || entry.text.includes('未生效'));
   assert.ok(reply, 'the tap must answer with a clear failure');
   assert.ok(reply.text.startsWith('\u274C'), 'reused-live is a failure for this tap, not success');
   assert.deepEqual(svc.getConfig().model, modelBefore, 'the unapplied model must not become the default');

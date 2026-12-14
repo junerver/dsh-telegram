@@ -16,7 +16,7 @@ import { existsSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
-import { installModelSelection, type ModelSelectionRef, type AgentHandle } from "@deepseek-ai/dsh-agent";
+import { installModelSelection, type ModelSelection, type AgentHandle } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { agentsOf, sessionById, sessionTitleService, sessionsOf, textOfContent } from "./session-read.js";
@@ -63,7 +63,25 @@ function defaultModelOf(ctx: Context): AgentDefaultModelLike | undefined {
 /** Per-session entry (#SL-1): `agentCtx` records WHICH agent-scoped context
  * the listeners were installed on, so an out-of-band agent replacement under
  * the same session id can be detected instead of reused blindly. */
-const selections = new Map<string, { ref: ModelSelectionRef; agentCtx: Context; dispose: () => void; disposed?: boolean }>();
+const selections = new Map<string, { current?: ModelSelection; agentCtx: Context; dispose: () => void; disposed?: boolean }>();
+
+/**
+ * Select a route on one live agent. DSH 0.3 replaced the mutable
+ * `ModelSelectionRef` with `agent.model.select()`, which appends a durable
+ * `model/selection` session event; the pre-step waterfall then serves it from
+ * the `modelSelection` projection. We fall back to appending that session event
+ * directly when `.model` is absent, so a lighter/older agent still switches.
+ */
+function applyAgentSelection(agent: unknown, selection: ModelSelection): void {
+  const target = agent as
+    | { model?: { select?: (s: ModelSelection) => void }; session?: { append?: (kind: string, value: unknown) => unknown } }
+    | undefined;
+  if (target?.model?.select) {
+    target.model.select(selection);
+    return;
+  }
+  target?.session?.append?.("model/selection", selection);
+}
 
 /** The agent-scoped cordis context our selection listeners mount on, or
  * undefined for handles that carry none (test doubles, pre-publish agents). */
@@ -83,7 +101,7 @@ function contextOf(agent: unknown): Context | undefined {
  * creation/adopt time pins our listener outermost for every session we own;
  * a disposed entry is re-installed fresh rather than silently dead.
  */
-function ensureSelectionEntry(sessionId: string, agentCtx: Context): { ref: ModelSelectionRef; dispose: () => void } {
+function ensureSelectionEntry(sessionId: string, agentCtx: Context): { current?: ModelSelection; dispose: () => void } {
   const existing = selections.get(sessionId);
   if (existing !== undefined && existing.disposed !== true) {
     // #SL-1: reuse is only safe while the stored listeners still belong to
@@ -99,10 +117,8 @@ function ensureSelectionEntry(sessionId: string, agentCtx: Context): { ref: Mode
     if (existing.agentCtx === agentCtx) return existing;
     existing.dispose();
   }
-  const ref: ModelSelectionRef = { current: undefined, assembled: undefined };
-  const rawDispose = installModelSelection(agentCtx, ref);
+  const rawDispose = installModelSelection(agentCtx);
   const entry = {
-    ref,
     agentCtx,
     disposed: false,
     dispose: () => {
@@ -159,11 +175,13 @@ function reinstateSelectionAfterResume(sessionId: string, handle: AgentHandle): 
     const entry = ensureSelectionEntry(sessionId, agentCtx);
     const applied = appliedSelections.get(sessionId);
     if (applied !== undefined) {
-      entry.ref.current = {
+      const selection: ModelSelection = {
         provider: applied.provider,
         model: applied.model,
         ...(applied.reasoningEffort === undefined ? {} : { reasoningEffort: applied.reasoningEffort as never }),
       };
+      entry.current = selection;
+      applyAgentSelection(handle.agent, selection);
     }
   } catch (err) {
     console.error(`[dsh-telegram] model-selection reinstall skipped for resumed ${sessionId}`, err);
@@ -222,11 +240,17 @@ export async function selectSessionModel(
     // previously disposed, or stale-context entry is re-installed fresh so
     // the switch always has live listeners to flow through.
     const entry = ensureSelectionEntry(sessionId, liveCtx);
-    entry.ref.current = {
+    const selection: ModelSelection = {
       provider: resolved.provider,
       model: resolved.model,
       ...(resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort as never }),
     };
+    entry.current = selection;
+    // DSH 0.3: select on the live agent (appends the durable model/selection
+    // event the pre-step waterfall reads). `liveAgent` is the agent whose
+    // context we just ensured the entry on.
+    const selectTarget = liveCtx !== undefined ? agentsOf(ctx)?.get(SessionId(sessionId)) : undefined;
+    if (selectTarget !== undefined) applyAgentSelection(selectTarget, selection);
     // #SL-1 defect 2: remember what was applied so a resume swapping the
     // agent identity underneath can re-assert it on the replacement.
     appliedSelections.set(sessionId, {
@@ -254,7 +278,7 @@ export async function selectSessionModel(
 export function currentSessionModel(ctx: Context, sessionId: string): { provider?: string; model?: string; reasoningEffort?: string } {
   const entry = selections.get(sessionId);
   const agent = agentsOf(ctx)?.get(SessionId(sessionId));
-  if (entry !== undefined && entry.disposed !== true && entry.ref.current !== undefined) {
+  if (entry !== undefined && entry.disposed !== true && entry.current !== undefined) {
     // #SL-1: an entry whose listeners were installed on another agent's
     // context belongs to a replaced agent — serving its value would report
     // the dead instance's model. Release it exactly like a disposed entry and
@@ -263,7 +287,7 @@ export function currentSessionModel(ctx: Context, sessionId: string): { provider
     // behavior stays (close/delete paths release explicitly).
     const liveCtx = contextOf(agent);
     if (liveCtx === undefined || entry.agentCtx === liveCtx) {
-      return entry.ref.current as { provider?: string; model?: string; reasoningEffort?: string };
+      return entry.current as { provider?: string; model?: string; reasoningEffort?: string };
     }
     releaseModelSelection(sessionId);
   }

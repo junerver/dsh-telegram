@@ -37,7 +37,7 @@ import { ensureOpencodeGoResponsesRoute, normalizeOpencodeGoModel, opencodeGoMod
 import { renderStatsStrip, resetStatusStats, statusSnapshot } from "./harness/adapters/status.js";
 import { CompactionWatcher } from "./harness/adapters/compaction-watch.js";
 import { diffTodos, listTodos, pendingTodoCount, type TodoView } from "./harness/adapters/todos.js";
-import { GoalProgressFeed, type ProgressSnapshot } from "./telegram/goal-progress.js";
+import { GoalProgressFeed, type ProgressSnapshot, type ProgressContext } from "./telegram/goal-progress.js";
 import { Ephemeral } from "./telegram/ephemeral.js";
 import { plain, truncate } from "./telegram/html.js";
 import { buildBarKeyboard, buildCollapsedBarKeyboard, buildMenuPage, queueBarLabel, type MenuItem } from "./telegram/keyboard.js";
@@ -78,7 +78,7 @@ import { createQueueCards } from "./cards/queue.js";
 import { createMiscCards, STATUS_SUBAGENTS_TIMEOUT_MS } from "./cards/misc.js";
 
 export const name = "dsh-telegram";
-export const version = "0.4.5";
+export const version = "0.4.6";
 export const inject = ["tools", "commands", "agents", "workspaceRegistry"];
 
 interface State {
@@ -1306,7 +1306,10 @@ function constructMount(ctx: Context, botToken: string): void {
     notifyOnComplete: () => state.config.notify?.onComplete !== false,
     notifyOnLongTask: () => state.config.notify?.onLongTask !== false,
   });
-  goalProgress.attach(ctx);
+  // The telegram layer keeps a dsh-free structural `ProgressContext`; the real
+  // cordis Context is compatible at runtime but its generically-typed `on`
+  // does not structurally match, so cast at this boundary.
+  goalProgress.attach(ctx as unknown as ProgressContext);
 
   // Context-pressure watcher (issue #8). Approval cards are minted through
   // the single-use token registry and answered in dispatchToken.
@@ -1618,6 +1621,7 @@ function constructMount(ctx: Context, botToken: string): void {
     if (state.config.watch.autoStart && !state.watching) {
       void startWatching().catch((err) => log("auto start failed", err));
     }
+    return undefined;
   }));
 }
 
@@ -1900,7 +1904,7 @@ export function apply(ctx: Context, loaderConfig?: unknown): void | Promise<void
     /* no llm service in this profile */
   }
 
-  refreshEventDisposers.push(ctx.on("internal/update", (incoming, _noSave, next) => {
+  refreshEventDisposers.push(ctx.on("internal/update", (incoming, next) => {
     try {
       // Plugin-page (volatile Config) fields may ride along on the same update.
       applyPluginFieldsLive(incoming);

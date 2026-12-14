@@ -6,24 +6,28 @@ import { SessionLifecycle, selectSessionModel, resumeSession, currentSessionMode
 // #SL-1: convergence guarantees for the per-session model selection when the
 // agent identity under a session id changes out-of-band.
 //
-// (a) A selection ref must never be REUSED across agent identities: a
+// (a) A selection entry must never be REUSED across agent identities: a
 //     replaced agent's stale entry is disposed/replaced and a switch lands
-//     on the LIVE instance (the same-identity first-listener-wins reuse is
-//     asserted too).
+//     on the LIVE instance (the same-identity one-listener reuse is asserted).
 // (b) A switch racing a resume converges to EXACTLY ONE final selection on
 //     the POST-resume agent in both interleavings — no lost update when the
-//     switch completes before the resume runs, no double listener when the
+//     switch completes before the resume runs, no double install when the
 //     resume reinstates before the switch lands — and closing/deleting the
 //     session wipes the remembered switch so a reused id starts clean.
 //
-// All fakes are plain objects: no real harness, no network. installModel-
-// Selection comes from dist, driven through agent-scoped context doubles.
+// DSH 0.3 removed the mutable ModelSelectionRef: installModelSelection(agentCtx)
+// now installs ONE `agent/pre-step` notice listener, and a route is chosen with
+// the agent's `model.select()` (which appends the durable `model/selection`
+// session event). These fakes therefore record BOTH the listener registrations
+// and the `model.select()` calls, and the assertions read the recorded
+// selections instead of an assemble-listener's variables.
 // ---------------------------------------------------------------------------
 
-/** Agent-scoped cordis double that records every installModelSelection
- * listener registration (2 per install) with its name, plus disposals. */
+/** Agent-scoped cordis double that records installModelSelection listener
+ * registrations (1 per install) plus disposals, and the agent's model.select()
+ * calls. */
 function makeSpyCtx() {
-  const spy = { listeners: [], disposedCount: 0 };
+  const spy = { listeners: [], disposedCount: 0, selected: [] };
   spy.ctx = {
     on: (name, fn) => {
       spy.listeners.push({ name, fn });
@@ -35,24 +39,28 @@ function makeSpyCtx() {
   return spy;
 }
 
+/** A live agent double: options carry the inherited route, `model.select`
+ * records the chosen route, and `session.append` accepts the durable event. */
 function agentWith(spy, options) {
-  return { id: options.id, status: 'idle', options, ctx: spy.ctx };
+  return {
+    id: options.id,
+    status: 'idle',
+    options,
+    ctx: spy.ctx,
+    model: { select: (selection) => { spy.selected.push(selection); } },
+    session: { append: () => {} },
+  };
 }
 
-/** Drive the assembly listener the way prompt assembly would: whatever the
- * LIVE ref holds shows up in the returned variables (or the inherited
- * default passes through untouched when nothing was selected). */
-async function assembledVariables(spy) {
-  const asm = spy.listeners.find((entry) => entry.name === 'system-prompt/assemble');
-  assert.ok(asm, 'the selection ref installed an assembly listener');
-  return await asm.fn(undefined, spy.ctx, async () => ({ variables: { provider: 'inherit-p', model: 'inherit-m' } }));
+function lastSelected(spy) {
+  return spy.selected.length === 0 ? undefined : spy.selected[spy.selected.length - 1];
 }
 
 function llmIdentity() {
   return { resolveCallConfig: async (config) => config };
 }
 
-test('a selection ref is never reused across agent identities under one session id (#SL-1)', async () => {
+test('a selection entry is never reused across agent identities under one session id (#SL-1)', async () => {
   const id = 'conv-identity';
   try {
     const aSpy = makeSpyCtx();
@@ -63,7 +71,8 @@ test('a selection ref is never reused across agent identities under one session 
     };
 
     assert.equal((await selectSessionModel(ctx, id, 'p1', 'm1')).ok, true);
-    assert.equal(aSpy.installed(), 2, 'one ref (assembly + request) pins identity A');
+    assert.equal(aSpy.installed(), 1, 'one pre-step listener pins identity A');
+    assert.equal(lastSelected(aSpy).model, 'm1', 'the switch selected the route on identity A');
 
     // Identity swap WITHOUT any tracked destroy path (multi-agent registry
     // reuse / external dispose): same session id, brand-new agent instance.
@@ -71,14 +80,15 @@ test('a selection ref is never reused across agent identities under one session 
     live.set(id, agentWith(bSpy, { id, provider: 'p0', model: 'm0' }));
 
     assert.equal((await selectSessionModel(ctx, id, 'p2', 'm2')).ok, true);
-    assert.equal(aSpy.disposed(), aSpy.installed(), 'the stale identity-A listeners are disposed, not reused');
-    assert.equal(bSpy.installed(), 2, 'the switch installs fresh on identity B');
+    assert.equal(aSpy.disposed(), aSpy.installed(), 'the stale identity-A listener is disposed, not reused');
+    assert.equal(bSpy.installed(), 1, 'the switch installs fresh on identity B');
     assert.equal(bSpy.disposed(), 0);
-    assert.equal(currentSessionModel(ctx, id).model, 'm2', 'the switch lands on the live agent');
+    assert.equal(lastSelected(bSpy).model, 'm2', 'the switch lands on the live agent');
+    assert.equal(currentSessionModel(ctx, id).model, 'm2');
 
     // Same-identity taps keep first-installed-wins: no re-install churn.
     assert.equal((await selectSessionModel(ctx, id, 'p3', 'm3')).ok, true);
-    assert.equal(bSpy.installed(), 2, 'the same identity reuses the existing entry');
+    assert.equal(bSpy.installed(), 1, 'the same identity reuses the existing entry');
     assert.equal(currentSessionModel(ctx, id).model, 'm3');
   } finally {
     releaseModelSelection(id);
@@ -113,16 +123,15 @@ test('a completed switch survives a later resume of the same session id (#SL-1 d
     const res = await resumeSession(ctx, id);
     assert.equal(res.ok, true, res.text);
 
-    assert.equal(resumed.spy.installed(), 2, 'exactly one selection ref lands on the resumed agent');
-    const vars = await assembledVariables(resumed.spy);
-    assert.equal(vars.variables.model, 'm1', 'no lost update: the pre-resume switch is re-asserted on the post-resume agent');
-    assert.equal(aSpy.disposed(), aSpy.installed(), 'nothing of the orphaned pre-resume ref survives');
+    assert.equal(resumed.spy.installed(), 1, 'exactly one listener lands on the resumed agent');
+    assert.equal(lastSelected(resumed.spy).model, 'm1', 'no lost update: the pre-resume switch is re-asserted on the post-resume agent');
+    assert.equal(aSpy.disposed(), aSpy.installed(), 'nothing of the orphaned pre-resume listener survives');
     assert.equal(currentSessionModel(ctx, id).model, 'm1');
 
     // The usual dispatch flow adopts the resumed handle right after: that
-    // must reuse the reinstated entry instead of stacking a second ref.
+    // must reuse the reinstated entry instead of stacking a second listener.
     new SessionLifecycle().adopt(res.handle);
-    assert.equal(resumed.spy.installed(), 2, 'adopt() after resume adds no double listener');
+    assert.equal(resumed.spy.installed(), 1, 'adopt() after resume adds no double listener');
   } finally {
     releaseModelSelection(id);
   }
@@ -154,16 +163,15 @@ test('a switch landing during a resume window converges onto the post-resume age
 
     const resuming = resumeSession(ctx, id);
     // The tap runs to completion while the resume is suspended mid-swap: the
-    // registry still exposes the pre-resume agent, so the value lands on a
-    // ref that the resume is about to release.
+    // registry still exposes the pre-resume agent, so the value lands on an
+    // entry that the resume is about to release.
     assert.equal((await selectSessionModel(ctx, id, 'late-p', 'late-m')).ok, true);
     releaseResume();
     assert.equal((await resuming).ok, true);
 
-    assert.equal(resumed.spy.installed(), 2, 'exactly ONE ref ends up on the post-resume agent — no double listener');
-    const vars = await assembledVariables(resumed.spy);
-    assert.equal(vars.variables.model, 'late-m', 'the mid-window switch converges onto the post-resume agent');
-    assert.equal(aSpy.disposed(), aSpy.installed(), 'every orphaned listener pair (initial + mid-window) is reclaimed');
+    assert.equal(resumed.spy.installed(), 1, 'exactly ONE listener ends up on the post-resume agent — no double install');
+    assert.equal(lastSelected(resumed.spy).model, 'late-m', 'the mid-window switch converges onto the post-resume agent');
+    assert.equal(aSpy.disposed(), aSpy.installed(), 'every orphaned listener (initial + mid-window) is reclaimed');
     assert.equal(currentSessionModel(ctx, id).model, 'late-m');
   } finally {
     releaseModelSelection(id);
@@ -215,11 +223,9 @@ test('close/delete forgets the remembered switch — a later resume of the id st
     const res = await resumeSession(resumeWithInheritance, id);
     assert.equal(res.ok, true, res.text);
 
-    assert.equal(resumedSpy.installed(), 2, 'our outermost ref still pins the recreated agent');
-    const vars = await assembledVariables(resumedSpy);
-    // 'inherit-m' is assembledVariables' passthrough sentinel: it proves
-    // ref.current is undefined, i.e. nothing was re-asserted.
-    assert.equal(vars.variables.model, 'inherit-m', 'the dead session\'s switch does NOT resurrect — nothing is re-asserted');
+    assert.equal(resumedSpy.installed(), 1, 'our outermost listener still pins the recreated agent');
+    // Nothing was re-asserted: no model.select() fired on the fresh agent.
+    assert.equal(resumedSpy.selected.length, 0, 'the dead session\'s switch does NOT resurrect — nothing is re-asserted');
     assert.equal(currentSessionModel(resumeWithInheritance, id).model, 'inh-m', 'the inherited agent default serves instead');
   } finally {
     releaseModelSelection(id);
